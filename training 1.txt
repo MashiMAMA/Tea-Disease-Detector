@@ -1,0 +1,285 @@
+# 1
+import tensorflow as tf
+from tensorflow.keras import layers, models
+import matplotlib.pyplot as plt
+import os
+
+# =========================
+# Paths
+# =========================
+BASE_DIR = r"D:\Research\4 Preprocessed\Leaf_Disease_Dataset5"
+TRAIN_DIR = os.path.join(BASE_DIR, "Train")
+VAL_DIR = os.path.join(BASE_DIR, "Validation")
+TEST_DIR = os.path.join(BASE_DIR, "Test")
+
+# =========================
+# Constants
+# =========================
+IMG_SIZE = (256, 256)
+BATCH_SIZE = 32
+
+# =========================
+# Load datasets (No splitting)
+# =========================
+train_ds = tf.keras.preprocessing.image_dataset_from_directory(
+    TRAIN_DIR,
+    image_size=IMG_SIZE,
+    batch_size=BATCH_SIZE,
+    color_mode="rgb"  # still RGB here, we'll convert later
+)
+
+val_ds = tf.keras.preprocessing.image_dataset_from_directory(
+    VAL_DIR,
+    image_size=IMG_SIZE,
+    batch_size=BATCH_SIZE,
+    color_mode="rgb"
+)
+
+test_ds = tf.keras.preprocessing.image_dataset_from_directory(
+    TEST_DIR,
+    image_size=IMG_SIZE,
+    batch_size=BATCH_SIZE,
+    color_mode="rgb"
+)
+
+class_names = train_ds.class_names
+print("Detected Classes:", class_names)
+
+# =========================
+# Preprocessing: RGB → Grayscale → Normalize
+# =========================
+def to_grayscale_and_normalize(image, label):
+    image = tf.image.rgb_to_grayscale(image)   # (H, W, 1)
+    image = tf.cast(image, tf.float32) / 255.0 # Normalize to [0,1]
+    return image, label
+
+train_ds = train_ds.map(to_grayscale_and_normalize)
+val_ds = val_ds.map(to_grayscale_and_normalize)
+test_ds = test_ds.map(to_grayscale_and_normalize)
+
+# =========================
+# Plot sample grayscale images
+# =========================
+plt.figure(figsize=(10, 8))
+for images, labels in train_ds.take(1):
+    for i in range(9):
+        ax = plt.subplot(3, 3, i + 1)
+        plt.imshow(images[i].numpy().squeeze(), cmap='gray')
+        plt.title(class_names[labels[i]])
+        plt.axis("off")
+plt.tight_layout()
+plt.show()
+
+# =========================
+# Model
+# =========================
+model = models.Sequential([
+    layers.Input(shape=(256, 256, 1)),
+
+    layers.Conv2D(32, (3, 3), activation='relu', padding='same'),
+    layers.MaxPooling2D(2, 2),
+
+    layers.Conv2D(64, (3, 3), activation='relu', padding='same'),
+    layers.MaxPooling2D(2, 2),
+
+    layers.Conv2D(128, (3, 3), activation='relu', padding='same'),
+    layers.MaxPooling2D(2, 2),
+
+    layers.Flatten(),
+    layers.Dense(128, activation='relu'),
+    layers.Dropout(0.3),
+    layers.Dense(len(class_names), activation='softmax')
+])
+
+# =========================
+# Compile & Train
+# =========================
+model.compile(optimizer='adam',
+              loss='sparse_categorical_crossentropy',
+              metrics=['accuracy'])
+
+model.summary()
+
+history = model.fit(
+    train_ds,
+    validation_data=val_ds,
+    epochs=32
+)
+
+# =========================
+# Evaluate on Test set
+# =========================
+test_loss, test_acc = model.evaluate(test_ds)
+print(f"Test Accuracy: {test_acc:.4f}")
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+PS D:\Research\4 Preprocessed> & C:/Python312/python.exe "d:/Research/4 Preprocessed/model_training.py"
+2025-08-09 10:18:45.565811: I tensorflow/core/util/port.cc:153] oneDNN custom operations are on. You may see slightly different numerical results due to floating-point round-off errors from different computation orders. To turn them off, set the environment variable `TF_ENABLE_ONEDNN_OPTS=0`.
+2025-08-09 10:18:47.595390: I tensorflow/core/util/port.cc:153] oneDNN custom operations are on. You may see slightly different numerical results due to floating-point round-off errors from different computation orders. To turn them off, set the environment variable `TF_ENABLE_ONEDNN_OPTS=0`.
+Found 7014 files belonging to 7 classes.
+2025-08-09 10:18:53.763141: I tensorflow/core/platform/cpu_feature_guard.cc:210] This TensorFlow binary is optimized to use available CPU instructions in performance-critical operations.
+To enable the following instructions: SSE3 SSE4.1 SSE4.2 AVX AVX2 AVX512F AVX512_VNNI FMA, in other operations, rebuild TensorFlow with the appropriate compiler flags.    
+Found 882 files belonging to 7 classes.
+Found 875 files belonging to 7 classes.
+Detected Classes: ['BrownBlight', 'GrayBlight', 'GreenMiridBug', 'HealthyLeaf', 'Helopeltis', 'RedSpider', 'TeaAlgalLeafSpot']
+2025-08-09 10:18:54.540147: I tensorflow/core/framework/local_rendezvous.cc:407] Local rendezvous is aborting with status: OUT_OF_RANGE: End of sequence
+Model: "sequential"
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━┓
+┃ Layer (type)                         ┃ Output Shape                ┃         Param # ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━┩
+│ conv2d (Conv2D)                      │ (None, 256, 256, 32)        │             320 │
+├──────────────────────────────────────┼─────────────────────────────┼─────────────────┤
+│ max_pooling2d (MaxPooling2D)         │ (None, 128, 128, 32)        │               0 │
+├──────────────────────────────────────┼─────────────────────────────┼─────────────────┤
+│ conv2d_1 (Conv2D)                    │ (None, 128, 128, 64)        │          18,496 │
+├──────────────────────────────────────┼─────────────────────────────┼─────────────────┤
+│ max_pooling2d_1 (MaxPooling2D)       │ (None, 64, 64, 64)          │               0 │
+├──────────────────────────────────────┼─────────────────────────────┼─────────────────┤
+│ conv2d_2 (Conv2D)                    │ (None, 64, 64, 128)         │          73,856 │
+├──────────────────────────────────────┼─────────────────────────────┼─────────────────┤
+│ max_pooling2d_2 (MaxPooling2D)       │ (None, 32, 32, 128)         │               0 │
+├──────────────────────────────────────┼─────────────────────────────┼─────────────────┤
+│ flatten (Flatten)                    │ (None, 131072)              │               0 │
+├──────────────────────────────────────┼─────────────────────────────┼─────────────────┤
+│ dense (Dense)                        │ (None, 128)                 │      16,777,344 │
+├──────────────────────────────────────┼─────────────────────────────┼─────────────────┤
+│ dropout (Dropout)                    │ (None, 128)                 │               0 │
+├──────────────────────────────────────┼─────────────────────────────┼─────────────────┤
+│ dense_1 (Dense)                      │ (None, 7)                   │             903 │
+└──────────────────────────────────────┴─────────────────────────────┴─────────────────┘
+ Total params: 16,870,919 (64.36 MB)
+ Trainable params: 16,870,919 (64.36 MB)
+ Non-trainable params: 0 (0.00 B)
+Epoch 1/32
+220/220 ━━━━━━━━━━━━━━━━━━━━ 153s 688ms/step - accuracy: 0.2067 - loss: 2.0412 - val_accuracy: 0.3413 - val_loss: 1.7080
+Epoch 2/32
+220/220 ━━━━━━━━━━━━━━━━━━━━ 153s 694ms/step - accuracy: 0.3614 - loss: 1.6331 - val_accuracy: 0.4104 - val_loss: 1.5371
+Epoch 3/32
+220/220 ━━━━━━━━━━━━━━━━━━━━ 200s 685ms/step - accuracy: 0.4435 - loss: 1.4545 - val_accuracy: 0.4467 - val_loss: 1.4252
+Epoch 4/32
+220/220 ━━━━━━━━━━━━━━━━━━━━ 150s 679ms/step - accuracy: 0.5133 - loss: 1.2874 - val_accuracy: 0.4796 - val_loss: 1.3744
+Epoch 5/32
+220/220 ━━━━━━━━━━━━━━━━━━━━ 147s 667ms/step - accuracy: 0.5916 - loss: 1.0842 - val_accuracy: 0.5147 - val_loss: 1.3221
+Epoch 6/32
+220/220 ━━━━━━━━━━━━━━━━━━━━ 146s 662ms/step - accuracy: 0.6801 - loss: 0.8712 - val_accuracy: 0.5147 - val_loss: 1.4356
+Epoch 7/32
+220/220 ━━━━━━━━━━━━━━━━━━━━ 146s 663ms/step - accuracy: 0.7259 - loss: 0.7286 - val_accuracy: 0.5034 - val_loss: 1.6512
+Epoch 8/32
+220/220 ━━━━━━━━━━━━━━━━━━━━ 151s 687ms/step - accuracy: 0.7716 - loss: 0.6011 - val_accuracy: 0.5385 - val_loss: 1.6787
+Epoch 9/32
+220/220 ━━━━━━━━━━━━━━━━━━━━ 154s 699ms/step - accuracy: 0.8197 - loss: 0.4993 - val_accuracy: 0.5125 - val_loss: 1.9619
+Epoch 10/32
+220/220 ━━━━━━━━━━━━━━━━━━━━ 152s 687ms/step - accuracy: 0.8700 - loss: 0.3727 - val_accuracy: 0.5454 - val_loss: 1.9366
+Epoch 11/32
+220/220 ━━━━━━━━━━━━━━━━━━━━ 146s 662ms/step - accuracy: 0.8691 - loss: 0.3395 - val_accuracy: 0.5680 - val_loss: 1.9195
+Epoch 12/32
+220/220 ━━━━━━━━━━━━━━━━━━━━ 147s 665ms/step - accuracy: 0.8976 - loss: 0.2871 - val_accuracy: 0.5658 - val_loss: 2.0629
+Epoch 13/32
+220/220 ━━━━━━━━━━━━━━━━━━━━ 147s 667ms/step - accuracy: 0.9079 - loss: 0.2565 - val_accuracy: 0.5714 - val_loss: 2.1322
+Epoch 14/32
+220/220 ━━━━━━━━━━━━━━━━━━━━ 149s 677ms/step - accuracy: 0.9136 - loss: 0.2380 - val_accuracy: 0.5748 - val_loss: 2.1841
+Epoch 15/32
+220/220 ━━━━━━━━━━━━━━━━━━━━ 149s 674ms/step - accuracy: 0.9237 - loss: 0.2136 - val_accuracy: 0.5737 - val_loss: 2.2405
+Epoch 16/32
+220/220 ━━━━━━━━━━━━━━━━━━━━ 153s 693ms/step - accuracy: 0.9313 - loss: 0.1913 - val_accuracy: 0.5680 - val_loss: 2.4034
+Epoch 17/32
+220/220 ━━━━━━━━━━━━━━━━━━━━ 148s 673ms/step - accuracy: 0.9367 - loss: 0.1714 - val_accuracy: 0.5635 - val_loss: 2.2914
+Epoch 18/32
+220/220 ━━━━━━━━━━━━━━━━━━━━ 148s 671ms/step - accuracy: 0.9304 - loss: 0.1829 - val_accuracy: 0.5771 - val_loss: 2.3792
+Epoch 19/32
+220/220 ━━━━━━━━━━━━━━━━━━━━ 146s 663ms/step - accuracy: 0.9368 - loss: 0.1784 - val_accuracy: 0.5590 - val_loss: 2.7643
+Epoch 20/32
+220/220 ━━━━━━━━━━━━━━━━━━━━ 161s 731ms/step - accuracy: 0.9429 - loss: 0.1674 - val_accuracy: 0.5714 - val_loss: 2.8340
+Epoch 21/32
+220/220 ━━━━━━━━━━━━━━━━━━━━ 153s 694ms/step - accuracy: 0.9476 - loss: 0.1542 - val_accuracy: 0.5658 - val_loss: 2.7572
+Epoch 22/32
+220/220 ━━━━━━━━━━━━━━━━━━━━ 147s 667ms/step - accuracy: 0.9555 - loss: 0.1230 - val_accuracy: 0.5760 - val_loss: 2.5855
+Epoch 23/32
+220/220 ━━━━━━━━━━━━━━━━━━━━ 146s 662ms/step - accuracy: 0.9599 - loss: 0.1097 - val_accuracy: 0.5896 - val_loss: 2.5935
+Epoch 24/32
+220/220 ━━━━━━━━━━━━━━━━━━━━ 145s 659ms/step - accuracy: 0.9548 - loss: 0.1250 - val_accuracy: 0.5862 - val_loss: 2.6942
+Epoch 25/32
+220/220 ━━━━━━━━━━━━━━━━━━━━ 145s 659ms/step - accuracy: 0.9645 - loss: 0.1026 - val_accuracy: 0.5850 - val_loss: 2.7883
+Epoch 26/32
+220/220 ━━━━━━━━━━━━━━━━━━━━ 145s 659ms/step - accuracy: 0.9594 - loss: 0.1122 - val_accuracy: 0.5771 - val_loss: 2.6142
+Epoch 27/32
+220/220 ━━━━━━━━━━━━━━━━━━━━ 146s 662ms/step - accuracy: 0.9504 - loss: 0.1378 - val_accuracy: 0.5816 - val_loss: 2.6817
+Epoch 28/32
+220/220 ━━━━━━━━━━━━━━━━━━━━ 145s 659ms/step - accuracy: 0.9614 - loss: 0.1055 - val_accuracy: 0.5828 - val_loss: 2.8820
+Epoch 29/32
+220/220 ━━━━━━━━━━━━━━━━━━━━ 145s 658ms/step - accuracy: 0.9626 - loss: 0.1045 - val_accuracy: 0.5782 - val_loss: 2.9106
+Epoch 30/32
+220/220 ━━━━━━━━━━━━━━━━━━━━ 145s 658ms/step - accuracy: 0.9694 - loss: 0.0872 - val_accuracy: 0.5862 - val_loss: 3.0282
+Epoch 31/32
+220/220 ━━━━━━━━━━━━━━━━━━━━ 145s 657ms/step - accuracy: 0.9604 - loss: 0.0963 - val_accuracy: 0.5907 - val_loss: 2.8601
+Epoch 32/32
+220/220 ━━━━━━━━━━━━━━━━━━━━ 145s 660ms/step - accuracy: 0.9675 - loss: 0.0819 - val_accuracy: 0.5782 - val_loss: 3.0959
+28/28 ━━━━━━━━━━━━━━━━━━━━ 6s 216ms/step - accuracy: 0.5837 - loss: 2.8882 
+Test Accuracy: 0.5886
+PS D:\Research\4 Preprocessed> 
+
+
+
+
+
+
+
+
+
+
+
+
+
+Looking at your model training output, I can see you're training a CNN for tea leaf disease classification. Let me explain the accuracy and loss patterns:
+
+## Training Progress Analysis
+
+**Training Performance (Accuracy):**
+- Started at ~20.7% accuracy in epoch 1
+- Steadily improved to ~96.8% by epoch 32
+- This shows the model is learning well on the training data
+
+**Training Loss:**
+- Started high at ~2.04 in epoch 1  
+- Consistently decreased to ~0.08 by epoch 32
+- This downward trend indicates good learning
+
+**Validation Performance (the concerning part):**
+- Accuracy peaked around epoch 23-25 at ~58.9%
+- Then plateaued/slightly declined
+- Final validation accuracy: ~57.8%
+
+**Validation Loss:**
+- Initially decreased (epochs 1-5) from ~1.71 to ~1.32
+- Then started **increasing** from epoch 6 onward
+- Final validation loss: ~3.10 (much higher than training loss of 0.08)
+
+## Key Issue: Overfitting
+
+The large gap between training (96.8%) and validation (57.8%) accuracy, combined with the increasing validation loss while training loss decreases, clearly indicates **overfitting**. Your model has memorized the training data but struggles to generalize to new examples.
+
+## Test Results
+Your final test accuracy of **58.86%** confirms this - it's similar to validation accuracy, suggesting the model's true performance on unseen data is around 58-59%.
+
+## Recommendations to Improve:
+
+1. **Add regularization**: Increase dropout rate, add L1/L2 regularization
+2. **Reduce model complexity**: Fewer parameters or layers
+3. **Data augmentation**: Rotate, flip, zoom images during training
+4. **Early stopping**: Stop training when validation loss starts increasing (around epoch 5-6)
+5. **More training data**: Your dataset seems relatively small for 7 classes
+
+The model architecture looks reasonable, but it's clearly too complex for your current dataset size, leading to overfitting.
+

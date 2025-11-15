@@ -1,0 +1,122 @@
+# pyright: reportMissingImports=false
+import tkinter as tk
+from tkinter import filedialog
+from PIL import Image, ImageTk
+import numpy as np
+import tensorflow as tf
+from tensorflow.keras.models import load_model
+import cv2
+import os
+import json
+
+# -------------------------
+# Load the trained model
+# -------------------------
+model = load_model("tea_leaf_model5.h5")
+
+# ✅ Load the class names exactly as in training
+class_names = ['BrownBlight', 'GrayBlight', 'GreenMiridBug', 'HealthyLeaf', 'Helopeltis', 'RedSpider', 'TeaAlgalLeafSpot']
+
+# -------------------------
+# Global variables
+# -------------------------
+image_path = None
+image_label = None
+result_label = None
+
+# -------------------------
+# Prediction function
+# -------------------------
+def predict_disease(img_path):
+    try:
+        # Load image using OpenCV
+        img = cv2.imread(img_path)
+        if img is None:
+            return "Error: Could not load image"
+
+        # Convert from BGR (OpenCV default) to RGB
+        img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+
+        # Resize to match training input size
+        img = cv2.resize(img, (256, 256))
+
+        # Normalize to 0-1 and ensure float32
+        img = img.astype(np.float32) / 255.0
+
+        # Add batch dimension
+        img = np.expand_dims(img, axis=0)
+
+        # Predict
+        predictions = model.predict(img)
+        print("Predictions:", predictions)
+
+        if predictions.shape[1] != len(class_names):
+            return "⚠️ Class mismatch: Model output size does not match class list"
+
+        class_index = np.argmax(predictions[0])
+        return class_names[class_index]
+
+    except Exception as e:
+        return f"Error: {str(e)}"
+
+# -------------------------
+# GUI Functions
+# -------------------------
+def upload_image():
+    global image_path, image_label, result_label
+    file_path = filedialog.askopenfilename(filetypes=[("Image files", "*.jpg *.jpeg *.png")])
+    if file_path:
+        image_path = file_path
+
+        img = Image.open(file_path)
+        img = img.resize((300, 300))
+        img = ImageTk.PhotoImage(img)
+
+        if image_label is None:
+            image_label = tk.Label(window, image=img)
+            image_label.image = img
+            image_label.pack()
+        else:
+            image_label.config(image=img)
+            image_label.image = img
+
+        if result_label:
+            result_label.config(text="")
+
+def detect_disease():
+    global image_path, result_label
+    if image_path:
+        disease = predict_disease(image_path)
+        if result_label is None:
+            result_label = tk.Label(window, text=f"Disease: {disease}", font=("Arial", 14), fg="blue")
+            result_label.pack()
+        else:
+            result_label.config(text=f"Disease: {disease}")
+
+def clear_all():
+    global image_label, result_label, image_path
+    if image_label:
+        image_label.destroy()
+        image_label = None
+    if result_label:
+        result_label.destroy()
+        result_label = None
+    image_path = None
+
+# -------------------------
+# GUI Setup
+# -------------------------
+window = tk.Tk()
+window.title("Tea Leaf Disease Detection")
+window.geometry("400x500")
+
+upload_button = tk.Button(window, text="Upload Image", command=upload_image, bg="green", fg="white", padx=10, pady=5)
+upload_button.pack(pady=10)
+
+detect_button = tk.Button(window, text="Detect Disease", command=detect_disease, bg="blue", fg="white", padx=10, pady=5)
+detect_button.pack(pady=10)
+
+clear_button = tk.Button(window, text="Clear", command=clear_all, bg="red", fg="white", padx=10, pady=5)
+clear_button.pack(pady=10)
+
+window.mainloop()
