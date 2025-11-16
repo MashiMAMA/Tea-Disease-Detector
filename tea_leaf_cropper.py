@@ -7,7 +7,7 @@ from typing import Tuple, Optional, List
 import json
 
 class TeaLeafCropper:
-    def __init__(self, output_size: Tuple[int, int] = (512, 512)):
+    def __init__(self, output_size: Optional[Tuple[int, int]] = (512, 512)):
         """
         Initialize the Tea Leaf Cropper for both healthy and diseased tea leaves
         
@@ -207,8 +207,8 @@ class TeaLeafCropper:
             return None
         
         # Filter contours by multiple criteria
-        min_area = mask.shape[0] * mask.shape[1] * 0.005  # At least 0.5% of image
-        max_area = mask.shape[0] * mask.shape[1] * 0.8    # At most 80% of image
+        min_area = mask.shape[0] * mask.shape[1] * 0.02  # At least 2% of image (increased from 0.5%)
+        max_area = mask.shape[0] * mask.shape[1] * 0.85    # At most 85% of image
         
         valid_contours = []
         
@@ -223,7 +223,7 @@ class TeaLeafCropper:
             x, y, w, h = cv2.boundingRect(contour)
             aspect_ratio = w / h if h > 0 else 0
             
-            if aspect_ratio < 0.1 or aspect_ratio > 10:  # Exclude very thin objects
+            if aspect_ratio < 0.15 or aspect_ratio > 8:  # More strict: exclude very thin objects
                 continue
             
             # Check solidity (leaf-like shape vs random blob)
@@ -231,7 +231,7 @@ class TeaLeafCropper:
             hull_area = cv2.contourArea(hull)
             if hull_area > 0:
                 solidity = area / hull_area
-                if solidity < 0.3:  # Too irregular, likely noise
+                if solidity < 0.4:  # More strict: too irregular, likely noise
                     continue
             
             # Check perimeter to area ratio (leaves have reasonable complexity)
@@ -239,6 +239,8 @@ class TeaLeafCropper:
             if perimeter > 0:
                 circularity = 4 * np.pi * area / (perimeter * perimeter)
                 if circularity > 0.95:  # Too circular, likely not a leaf
+                    continue
+                if circularity < 0.1:  # Too irregular, likely not a leaf
                     continue
             
             valid_contours.append(contour)
@@ -252,14 +254,14 @@ class TeaLeafCropper:
     
     def get_optimal_crop_box(self, contour: np.ndarray, image_shape: Tuple[int, int]) -> Tuple[int, int, int, int]:
         """
-        Calculate optimal crop box based on leaf contour - just crop tightly around the leaf
+        Calculate optimal crop box - creates a square region from original image that contains the leaf
         
         Args:
             contour: Detected leaf contour
             image_shape: Original image shape (height, width)
             
         Returns:
-            Crop box coordinates (x, y, width, height)
+            Crop box coordinates (x, y, width, height) - always square
         """
         # Get bounding rectangle
         x, y, w, h = cv2.boundingRect(contour)
@@ -269,55 +271,54 @@ class TeaLeafCropper:
         pad_w = int(w * padding)
         pad_h = int(h * padding)
         
-        # Expand bounding box with padding, ensuring we stay within image bounds
+        # Expand bounding box with padding
         x = max(0, x - pad_w)
         y = max(0, y - pad_h)
-        w = min(image_shape[1] - x, w + 2 * pad_w)
-        h = min(image_shape[0] - y, h + 2 * pad_h)
+        w = w + 2 * pad_w
+        h = h + 2 * pad_h
         
-        # Track aspect ratio stats
-        aspect_ratio = w / h
-        if aspect_ratio > 1.2:
-            self.stats['landscape'] += 1
-        elif aspect_ratio < 0.8:
-            self.stats['portrait'] += 1
-        else:
-            self.stats['square'] += 1
+        # Make it square by taking the larger dimension
+        size = max(w, h)
         
-        return x, y, w, h
+        # Center the square around the leaf's center
+        center_x = x + w // 2
+        center_y = y + h // 2
+        
+        # Calculate square boundaries
+        x = center_x - size // 2
+        y = center_y - size // 2
+        
+        # Ensure we stay within image bounds
+        if x < 0:
+            x = 0
+        if y < 0:
+            y = 0
+        if x + size > image_shape[1]:
+            x = image_shape[1] - size
+        if y + size > image_shape[0]:
+            y = image_shape[0] - size
+        
+        # Final clamp to image boundaries
+        size = min(size, image_shape[1] - x, image_shape[0] - y)
+        
+        self.stats['square'] += 1
+        
+        return x, y, size, size
     
     def crop_and_resize(self, image: np.ndarray, crop_box: Tuple[int, int, int, int]) -> np.ndarray:
         """
-        Crop the image and resize to target dimensions while preserving aspect ratio.
-        Adds padding to reach target size without stretching.
+        Crop a square region from the original image and resize to target size.
         """
         x, y, w, h = crop_box
+        
+        # Crop the square region directly from original image
         cropped = image[y:y+h, x:x+w]
         
-        # Calculate scaling factor to fit within target size while preserving aspect ratio
-        target_w, target_h = self.output_size
-        scale_w = target_w / w
-        scale_h = target_h / h
-        scale = min(scale_w, scale_h)  # Use smaller scale to ensure it fits
+        # If output size is specified, resize the cropped square to target size
+        if self.output_size is not None:
+            cropped = cv2.resize(cropped, self.output_size, interpolation=cv2.INTER_LANCZOS4)
         
-        # Calculate new dimensions
-        new_w = int(w * scale)
-        new_h = int(h * scale)
-        
-        # Resize preserving aspect ratio
-        resized = cv2.resize(cropped, (new_w, new_h), interpolation=cv2.INTER_LANCZOS4)
-        
-        # Create output image with target size and add the resized image centered
-        result = np.zeros((target_h, target_w, 3), dtype=np.uint8)
-        
-        # Calculate padding to center the image
-        pad_top = (target_h - new_h) // 2
-        pad_left = (target_w - new_w) // 2
-        
-        # Place the resized image in the center
-        result[pad_top:pad_top+new_h, pad_left:pad_left+new_w] = resized
-        
-        return result
+        return cropped
     
     def process_image(self, input_path: str, output_path: str, debug: bool = False) -> bool:
         """
@@ -335,26 +336,45 @@ class TeaLeafCropper:
             # Read image
             image = cv2.imread(input_path)
             if image is None:
-                print(f"Could not read image: {input_path}")
+                print(f"❌ Could not read image: {input_path}")
                 return False
             
             # Detect leaf mask
             mask = self.detect_leaf_mask(image)
             if mask is None:
-                print(f"Could not detect leaf in: {input_path}")
+                print(f"❌ Could not detect leaf in: {input_path}")
                 return False
             
             # Find largest contour (leaf)
             contour = self.find_largest_contour(mask)
             if contour is None:
-                print(f"No valid leaf contour found in: {input_path}")
+                print(f"❌ No valid leaf contour found in: {input_path}")
+                return False
+            
+            # Verify the contour covers enough of the mask (leaf detection quality check)
+            contour_area = cv2.contourArea(contour)
+            mask_area = np.sum(mask > 0)
+            if contour_area < mask_area * 0.3:  # Contour should cover at least 30% of detected regions
+                print(f"❌ Detected region too small/fragmented in: {input_path}")
                 return False
             
             # Get optimal crop box
             crop_box = self.get_optimal_crop_box(contour, image.shape[:2])
+            x, y, w, h = crop_box
+            
+            # Ensure the crop box is large enough
+            if w < 50 or h < 50:  # Minimum 50x50 pixels
+                print(f"❌ Detected leaf too small in: {input_path}")
+                return False
             
             # Crop and resize
             result = self.crop_and_resize(image, crop_box)
+            
+            # Final validation: check if result is not mostly black/empty
+            mean_intensity = np.mean(result)
+            if mean_intensity < 10:  # Image is too dark/empty
+                print(f"❌ Cropped image is too dark/empty in: {input_path}")
+                return False
             
             # Save result
             os.makedirs(os.path.dirname(output_path), exist_ok=True)
@@ -380,7 +400,7 @@ class TeaLeafCropper:
             return True
             
         except Exception as e:
-            print(f"Error processing {input_path}: {str(e)}")
+            print(f"❌ Error processing {input_path}: {str(e)}")
             return False
     
     def process_dataset(self, input_dir: str, output_dir: str, debug: bool = False) -> None:
@@ -455,14 +475,15 @@ class TeaLeafCropper:
 
 
 def main():
-    # Pre-configured paths for your specific directories
-    input_dir = r"D:\Research\4 Preprocessed\Leaf_Disease_Dataset4"
-    output_dir = r"D:\Research\4 Preprocessed\Output_Cropped3"
-    
+    # Default to dataset and output folders inside the project directory
+    base_dir = Path(__file__).resolve().parent
+    input_dir = str(base_dir / "Leaf_Disease_Dataset4")
+    output_dir = str(base_dir / "Output_Cropped")
+
     # Default settings
     output_size = (512, 512)
     debug_mode = True
-    
+
     print("="*60)
     print("TEA LEAF AUTO-CROPPER")
     print("="*60)
@@ -471,24 +492,24 @@ def main():
     print(f"Output Size: {output_size}")
     print(f"Debug Mode: {debug_mode}")
     print("="*60)
-    
+
     # Check if input directory exists
     if not os.path.exists(input_dir):
         print(f"ERROR: Input directory does not exist: {input_dir}")
         print("Please make sure the path is correct and the directory exists.")
         return
-    
+
     # Create output directory if it doesn't exist
     os.makedirs(output_dir, exist_ok=True)
-    
+
     # Create cropper instance
     cropper = TeaLeafCropper(output_size=output_size)
-    
+
     print(f"Starting processing...")
-    
+
     # Process dataset
     cropper.process_dataset(input_dir, output_dir, debug_mode)
-    
+
     print("\nProcessing completed!")
     print(f"Check results in: {output_dir}")
     if debug_mode:
@@ -502,11 +523,14 @@ if __name__ == "__main__":
 # Alternative: Command line usage with argument parser
 def main_with_args():
     parser = argparse.ArgumentParser(description='Tea Leaf Auto-Cropping Tool')
+    default_input = str(Path(__file__).resolve().parent / "Leaf_Disease_Dataset4")
+    default_output = str(Path(__file__).resolve().parent / "Output_Cropped")
+
     parser.add_argument('input_dir', nargs='?', 
-                       default=r"D:\Research\4 Preprocessed\Leaf_Disease_Dataset4",
+                       default=default_input,
                        help='Input directory containing tea leaf images')
     parser.add_argument('output_dir', nargs='?',
-                       default=r"D:\Research\4 Preprocessed\Output_Cropped3", 
+                       default=default_output, 
                        help='Output directory for processed images')
     parser.add_argument('--size', nargs=2, type=int, default=[512, 512], 
                        help='Output image size (width height)')
