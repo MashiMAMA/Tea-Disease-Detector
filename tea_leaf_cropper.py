@@ -263,28 +263,32 @@ class TeaLeafCropper:
         Returns:
             Crop box coordinates (x, y, width, height) - always square
         """
-        # Get bounding rectangle
+        # Get bounding rectangle of the contour
         x, y, w, h = cv2.boundingRect(contour)
         
-        # Add padding around the leaf to include some context
-        padding = 0.15  # 15% padding to ensure full leaf is captured
+        # Add modest padding around the leaf (reduced from 15% to 10%)
+        padding = 0.10
         pad_w = int(w * padding)
         pad_h = int(h * padding)
         
         # Expand bounding box with padding
-        x = max(0, x - pad_w)
-        y = max(0, y - pad_h)
-        w = w + 2 * pad_w
-        h = h + 2 * pad_h
+        x_padded = max(0, x - pad_w)
+        y_padded = max(0, y - pad_h)
+        w_padded = w + 2 * pad_w
+        h_padded = h + 2 * pad_h
         
-        # Make it square by taking the larger dimension
-        size = max(w, h)
+        # Calculate center of the padded rectangle
+        center_x = x_padded + w_padded // 2
+        center_y = y_padded + h_padded // 2
         
-        # Center the square around the leaf's center
-        center_x = x + w // 2
-        center_y = y + h // 2
+        # Choose square size more intelligently:
+        # Use average of width and height instead of max to avoid too much background
+        size = int((w_padded + h_padded) / 2 * 1.2)  # Average with 20% extra margin
         
-        # Calculate square boundaries
+        # Ensure minimum size
+        size = max(size, max(w_padded, h_padded))
+        
+        # Calculate square boundaries centered on the leaf
         x = center_x - size // 2
         y = center_y - size // 2
         
@@ -294,12 +298,11 @@ class TeaLeafCropper:
         if y < 0:
             y = 0
         if x + size > image_shape[1]:
-            x = image_shape[1] - size
+            x = max(0, image_shape[1] - size)
+            size = min(size, image_shape[1])
         if y + size > image_shape[0]:
-            y = image_shape[0] - size
-        
-        # Final clamp to image boundaries
-        size = min(size, image_shape[1] - x, image_shape[0] - y)
+            y = max(0, image_shape[0] - size)
+            size = min(size, image_shape[0])
         
         self.stats['square'] += 1
         
@@ -345,6 +348,12 @@ class TeaLeafCropper:
                 print(f"❌ Could not detect leaf in: {input_path}")
                 return False
             
+            # Check if mask has enough content
+            mask_percentage = (np.sum(mask > 0) / mask.size) * 100
+            if mask_percentage < 3:  # At least 3% of image should be detected as leaf
+                print(f"❌ Insufficient leaf detection ({mask_percentage:.1f}%) in: {input_path}")
+                return False
+            
             # Find largest contour (leaf)
             contour = self.find_largest_contour(mask)
             if contour is None:
@@ -363,8 +372,17 @@ class TeaLeafCropper:
             x, y, w, h = crop_box
             
             # Ensure the crop box is large enough
-            if w < 50 or h < 50:  # Minimum 50x50 pixels
-                print(f"❌ Detected leaf too small in: {input_path}")
+            if w < 100 or h < 100:  # Minimum 100x100 pixels
+                print(f"❌ Detected leaf too small ({w}x{h}) in: {input_path}")
+                return False
+            
+            # CRITICAL CHECK: Verify the crop region actually contains the leaf
+            # Extract the mask region corresponding to the crop box
+            crop_mask = mask[y:y+h, x:x+w]
+            crop_mask_percentage = (np.sum(crop_mask > 0) / crop_mask.size) * 100
+            
+            if crop_mask_percentage < 10:  # At least 10% of crop should be leaf (lowered from 15%)
+                print(f"❌ Crop contains insufficient leaf area ({crop_mask_percentage:.1f}%) in: {input_path}")
                 return False
             
             # Crop and resize
@@ -372,8 +390,14 @@ class TeaLeafCropper:
             
             # Final validation: check if result is not mostly black/empty
             mean_intensity = np.mean(result)
-            if mean_intensity < 10:  # Image is too dark/empty
-                print(f"❌ Cropped image is too dark/empty in: {input_path}")
+            if mean_intensity < 15:  # Image is too dark/empty
+                print(f"❌ Cropped image is too dark/empty (intensity: {mean_intensity:.1f}) in: {input_path}")
+                return False
+            
+            # Check color variance - a real leaf should have some color variation
+            std_dev = np.std(result)
+            if std_dev < 10:  # Too uniform, likely background
+                print(f"❌ Cropped image too uniform (std: {std_dev:.1f}) in: {input_path}")
                 return False
             
             # Save result
@@ -390,11 +414,13 @@ class TeaLeafCropper:
                 # Save mask
                 cv2.imwrite(os.path.join(debug_dir, f"{base_name}_mask.jpg"), mask)
                 
+                # Save cropped mask for debugging
+                cv2.imwrite(os.path.join(debug_dir, f"{base_name}_crop_mask.jpg"), crop_mask)
+                
                 # Save image with contour
                 contour_img = image.copy()
-                cv2.drawContours(contour_img, [contour], -1, (0, 255, 0), 2)
-                x, y, w, h = crop_box
-                cv2.rectangle(contour_img, (x, y), (x+w, y+h), (255, 0, 0), 2)
+                cv2.drawContours(contour_img, [contour], -1, (0, 255, 0), 3)
+                cv2.rectangle(contour_img, (x, y), (x+w, y+h), (255, 0, 0), 3)
                 cv2.imwrite(os.path.join(debug_dir, f"{base_name}_detection.jpg"), contour_img)
             
             return True
